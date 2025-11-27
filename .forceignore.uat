@@ -1,0 +1,138 @@
+# ============================================================================
+# .forceignore.uat - UAT environment specific configuration
+# ============================================================================
+# This file inherits from .forceignore and adds UAT-specific exclusions
+
+# =============================================================================
+# Local configuration and development
+# =============================================================================
+**/jsconfig.json
+**/.eslintrc.json
+**/.eslintignore
+**/.prettierrc
+**/.prettierignore
+**/package.json
+**/package-lock.json
+**/node_modules/**
+**/.vscode/**
+**/.idea/**
+**/.DS_Store
+
+# =============================================================================
+# Build and CI/CD files
+# =============================================================================
+**/.github/**
+**/scripts/**
+**/config/**
+**/backups/**
+**/deploy_tmp/**
+**/validate_tmp/**
+**/package_tmp/**
+**/*.tar.gz
+**/*.zip
+
+# =============================================================================
+# Documentation and tests
+# =============================================================================
+**/docs/**
+**/*.md
+**/README*
+**/__tests__/**
+**/*.test.js
+**/*.spec.js
+
+# =============================================================================
+# User metadata and org configuration
+# =============================================================================
+
+# All profiles (use Permission Sets for UAT)
+**/profiles/*.profile-meta.xml
+
+# Object Translations
+**/objectTranslations/**
+**/customObjectTranslations/**
+
+# Organization settings
+**/settings/**
+
+# User-specific properties
+**/User/fields/AboutMe.field-meta.xml
+**/User/fields/Address.field-meta.xml
+**/User/fields/CurrentStatus.field-meta.xml
+**/User/fields/FullPhotoUrl.field-meta.xml
+**/User/fields/IsActive.field-meta.xml
+**/User/fields/LastLoginDate.field-meta.xml
+**/User/fields/LastPasswordChangeDate.field-meta.xml
+**/User/fields/ManagerId.field-meta.xml
+**/User/fields/ProfileId.field-meta.xml
+**/User/fields/SmallPhotoUrl.field-meta.xml
+**/User/fields/UserRoleId.field-meta.xml
+
+# =============================================================================
+# Problematic standard fields
+# =============================================================================
+**/fields/ConnectionReceivedId.field-meta.xml
+**/fields/ConnectionSentId.field-meta.xml
+**/fields/CreatedBy.field-meta.xml
+**/fields/CreatedById.field-meta.xml
+**/fields/CreatedDate.field-meta.xml
+**/fields/Id.field-meta.xml
+**/fields/IsDeleted.field-meta.xml
+**/fields/LastActivityDate.field-meta.xml
+**/fields/LastModifiedBy.field-meta.xml
+**/fields/LastModifiedById.field-meta.xml
+**/fields/LastModifiedDate.field-meta.xml
+**/fields/LastReferencedDate.field-meta.xml
+**/fields/LastViewedDate.field-meta.xml
+**/fields/OwnerId.field-meta.xml
+**/fields/SystemModstamp.field-meta.xml
+
+# =============================================================================
+# Problematic metadata for deployments
+# =============================================================================
+**/appMenus/AppSwitcher.appMenu-meta.xml
+**/objects/DevopsEnvironment/**
+**/objects/DevopsRequestInfo/**
+**/sharingRules/DevopsEnvironment.sharingRules-meta.xml
+**/sharingRules/DevopsRequestInfo.sharingRules-meta.xml
+**/applications/standard__*.app-meta.xml
+**/applications/Sales.app-meta.xml
+**/HistoricalTrending/**
+**/objects/FlowOrchestrationLog/**
+**/objects/FlowOrchestrationInstance/**
+**/objects/FlowOrchestrationStageInstance/**
+**/objects/FlowOrchestrationStepInstance/**
+**/objects/FlowOrchestrationWorkItem/**
+**/objects/FlowOrchestrationVersion/**
+**/sharingRules/FlowOrchestration*.sharingRules-meta.xml
+**/layouts/FlowOrchestration*.layout-meta.xml
+**/quickActions/NewCommunityCase.quickAction-meta.xml
+**/quickActions/GuestCommunityCase.quickAction-meta.xml
+**/authProviders/**
+**/namedCredentials/**
+**/networkBranding/**
+**/networks/**
+**/siteDotComSites/**
+**/emailservices/**
+
+# =============================================================================
+# UAT-specific exclusions
+# =============================================================================
+
+# Audiences (exclude if already configured in UAT)
+# **/audience/**
+
+# Sites (exclude if already configured in UAT)
+# **/sites/**
+
+# =============================================================================
+# Cache and temporary files
+# =============================================================================
+**/.sf/**
+**/.sfdx/**
+**/.localdevserver/**
+**/tmp/**
+**/temp/**
+**/*.tmp
+**/*.log
+**/*.cache

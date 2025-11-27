@@ -1,0 +1,224 @@
+name: Production - Deploy (Manual Only)
+
+on:
+  # Production deployment is MANUAL ONLY for security
+  # NEVER deploy automatically to production
+  workflow_dispatch:
+    inputs:
+      deployment_mode:
+        description: 'Deployment Mode'
+        required: true
+        default: 'delta'
+        type: choice
+        options:
+          - delta
+          - full
+      test_level:
+        description: 'Test Level (PRODUCTION requires RunLocalTests minimum)'
+        required: true
+        default: 'RunLocalTests'
+        type: choice
+        options:
+          - RunLocalTests
+          - RunAllTestsInOrg
+      backup_before_deploy:
+        description: 'Create backup before deployment'
+        required: true
+        default: true
+        type: boolean
+      confirmation:
+        description: 'Type "DEPLOY-TO-PROD" to confirm'
+        required: true
+        type: string
+
+jobs:
+  validate-input:
+    name: Validate Deployment Confirmation
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check confirmation
+        run: |
+          if [ "${{ github.event.inputs.confirmation }}" != "DEPLOY-TO-PROD" ]; then
+            echo "Invalid confirmation. You must type: DEPLOY-TO-PROD"
+            exit 1
+          fi
+          echo "Confirmation validated"
+
+  deploy-production:
+    name: Deploy to Production
+    needs: [validate-input]
+    if: needs.validate-input.result == 'success'
+    runs-on: ubuntu-latest
+    environment:
+      name: Production
+      url: ${{ steps.deploy.outputs.org_url }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Salesforce CLI and sfdx-git-delta
+        run: |
+          npm install --global @salesforce/cli
+          echo "y" | sf plugins install sfdx-git-delta
+
+      - name: Authenticate to Production org
+        env:
+          SFDX_AUTH_URL: ${{ secrets.SFDX_AUTH_URL_PROD }}
+        run: |
+          echo "$SFDX_AUTH_URL" > sfdx-auth-url.txt
+          sf org login sfdx-url --sfdx-url-file sfdx-auth-url.txt --alias prod-org --set-default
+          rm sfdx-auth-url.txt
+
+      - name: Apply Production-specific forceignore
+        run: |
+          if [ -f ".forceignore.production" ]; then
+            echo "Using Production-specific .forceignore configuration"
+            cp .forceignore.production .forceignore
+          fi
+
+      - name: Backup metadata (optional)
+        if: github.event.inputs.backup_before_deploy == 'true'
+        continue-on-error: true
+        run: |
+          echo "Creating backup..."
+          mkdir -p backups
+          BACKUP_DATE=$(date +%Y%m%d-%H%M%S)
+
+          sf project retrieve start \
+            --target-org prod-org \
+            --output-dir "backups/backup-$BACKUP_DATE" \
+            --wait 20 \
+            || echo "Backup failed but continuing deployment"
+
+      - name: Generate delta package with sfdx-git-delta
+        id: delta
+        if: github.event.inputs.deployment_mode == 'delta'
+        run: |
+          echo "Current Git status:"
+          git log --oneline -5
+          echo "Latest commit: $(git rev-parse HEAD)"
+
+          # Look for the last production deployment tag
+          LAST_TAG=$(git tag -l "prod-*" --sort=-creatordate | head -n 1)
+          if [ -z "$LAST_TAG" ]; then
+            echo "No previous production deployment tag found, using HEAD~1"
+            BASE_REF="HEAD~1"
+          else
+            echo "Found last production deployment tag: $LAST_TAG"
+            BASE_REF="$LAST_TAG"
+          fi
+
+          echo "Generating delta package from $BASE_REF to HEAD"
+
+          mkdir -p delta
+
+          IGNORE_FILE=".forceignore"
+          if [ -f ".forceignore.production" ]; then
+            IGNORE_FILE=".forceignore.production"
+          fi
+
+          sf sgd:source:delta --to HEAD --from $BASE_REF -o delta -d -i $IGNORE_FILE
+
+          # Check if changes exist
+          if [ ! -f "delta/package/package.xml" ] || ! grep -q "<types>" delta/package/package.xml; then
+            echo "No changes to deploy"
+            echo "has_changes=false" >> $GITHUB_OUTPUT
+          else
+            echo "Delta package generated:"
+            cat delta/package/package.xml
+            echo "has_changes=true" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Validate delta deployment
+        if: github.event.inputs.deployment_mode == 'delta' && steps.delta.outputs.has_changes != 'false'
+        run: |
+          TEST_LEVEL="${{ github.event.inputs.test_level || 'RunLocalTests' }}"
+          echo "Validating delta deployment with test level: $TEST_LEVEL"
+
+          sf project deploy validate \
+            --manifest delta/package/package.xml \
+            --target-org prod-org \
+            --test-level $TEST_LEVEL \
+            --wait 60 \
+            --verbose \
+            --ignore-warnings
+
+      - name: Validate full deployment
+        if: github.event.inputs.deployment_mode == 'full'
+        run: |
+          TEST_LEVEL="${{ github.event.inputs.test_level || 'RunLocalTests' }}"
+          echo "Validating FULL deployment with test level: $TEST_LEVEL"
+
+          sf project deploy validate \
+            --source-dir force-app \
+            --target-org prod-org \
+            --test-level $TEST_LEVEL \
+            --wait 60 \
+            --verbose
+
+      - name: Deploy delta to Production
+        id: deploy-delta
+        if: github.event.inputs.deployment_mode == 'delta' && steps.delta.outputs.has_changes != 'false'
+        run: |
+          TEST_LEVEL="${{ github.event.inputs.test_level || 'RunLocalTests' }}"
+          echo "Deploying delta package to PRODUCTION with test level: $TEST_LEVEL"
+
+          sf project deploy start \
+            --manifest delta/package/package.xml \
+            --target-org prod-org \
+            --test-level $TEST_LEVEL \
+            --wait 60 \
+            --verbose \
+            --ignore-conflicts
+
+          ORG_URL=$(sf org display --target-org prod-org --json | grep -o '"instanceUrl":"[^"]*"' | cut -d'"' -f4)
+          echo "org_url=$ORG_URL" >> $GITHUB_OUTPUT
+
+      - name: Deploy FULL to Production
+        id: deploy-full
+        if: github.event.inputs.deployment_mode == 'full'
+        run: |
+          TEST_LEVEL="${{ github.event.inputs.test_level || 'RunLocalTests' }}"
+          echo "Deploying FULL force-app to PRODUCTION with test level: $TEST_LEVEL"
+
+          sf project deploy start \
+            --source-dir force-app \
+            --target-org prod-org \
+            --test-level $TEST_LEVEL \
+            --wait 60 \
+            --verbose \
+            --ignore-conflicts
+
+          ORG_URL=$(sf org display --target-org prod-org --json | grep -o '"instanceUrl":"[^"]*"' | cut -d'"' -f4)
+          echo "org_url=$ORG_URL" >> $GITHUB_OUTPUT
+
+      - name: Tag production deployment
+        if: success() && (steps.deploy-delta.outcome == 'success' || steps.deploy-full.outcome == 'success')
+        run: |
+          git config user.name "GitHub Actions"
+          git config user.email "actions@github.com"
+
+          TAG_NAME="prod-$(date +%Y%m%d-%H%M%S)"
+          git tag -a "$TAG_NAME" -m "Production deployment on $(date +%Y-%m-%d\ %H:%M:%S)"
+          git push origin "$TAG_NAME"
+          echo "Created and pushed tag: $TAG_NAME"
+
+      - name: Create deployment report
+        if: always()
+        run: |
+          echo "## Production Deployment Report" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Status:** ${{ job.status == 'success' && 'Success' || 'Failed' }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Branch:** main" >> $GITHUB_STEP_SUMMARY
+          echo "**Commit:** ${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Test Level:** ${{ github.event.inputs.test_level || 'RunLocalTests' }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Deployed by:** ${{ github.actor }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Date:** $(date)" >> $GITHUB_STEP_SUMMARY
+
+      - name: Cleanup
+        if: always()
+        run: rm -rf delta backups sfdx-auth-url.txt

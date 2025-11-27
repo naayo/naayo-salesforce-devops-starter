@@ -1,0 +1,165 @@
+# ============================================================================
+# .forceignore - Optimized configuration for Salesforce deployments
+# ============================================================================
+
+# =============================================================================
+# Local configuration and development
+# =============================================================================
+**/jsconfig.json
+**/.eslintrc.json
+**/.eslintignore
+**/.prettierrc
+**/.prettierignore
+**/package.json
+**/package-lock.json
+**/node_modules/**
+**/.vscode/**
+**/.idea/**
+**/.DS_Store
+
+# =============================================================================
+# Build and CI/CD files
+# =============================================================================
+**/.github/**
+**/scripts/**
+**/config/**
+**/backups/**
+**/deploy_tmp/**
+**/validate_tmp/**
+**/package_tmp/**
+**/*.tar.gz
+**/*.zip
+
+# =============================================================================
+# Documentation and tests
+# =============================================================================
+**/docs/**
+**/*.md
+**/README*
+**/__tests__/**
+**/*.test.js
+**/*.spec.js
+
+# =============================================================================
+# User metadata and org configuration
+# =============================================================================
+
+# Standard profiles (deploy via Permission Sets preferred)
+**/profiles/Admin.profile-meta.xml
+**/profiles/Analytics*.profile-meta.xml
+**/profiles/Chatter*.profile-meta.xml
+**/profiles/ContractManager.profile-meta.xml
+**/profiles/Guest*.profile-meta.xml
+**/profiles/Identity*.profile-meta.xml
+**/profiles/Marketing*.profile-meta.xml
+**/profiles/Minimum*.profile-meta.xml
+**/profiles/Sales*.profile-meta.xml
+**/profiles/Solution*.profile-meta.xml
+**/profiles/Standard.profile-meta.xml
+
+# Object Translations (large and org-specific)
+**/objectTranslations/**
+**/customObjectTranslations/**
+
+# Organization settings (manage manually)
+**/settings/**
+
+# User-specific properties
+**/User/fields/AboutMe.field-meta.xml
+**/User/fields/Address.field-meta.xml
+**/User/fields/CurrentStatus.field-meta.xml
+**/User/fields/FullPhotoUrl.field-meta.xml
+**/User/fields/IsActive.field-meta.xml
+**/User/fields/LastLoginDate.field-meta.xml
+**/User/fields/LastPasswordChangeDate.field-meta.xml
+**/User/fields/ManagerId.field-meta.xml
+**/User/fields/ProfileId.field-meta.xml
+**/User/fields/SmallPhotoUrl.field-meta.xml
+**/User/fields/UserRoleId.field-meta.xml
+
+# =============================================================================
+# Problematic standard fields
+# =============================================================================
+
+# Read-only system fields
+**/fields/ConnectionReceivedId.field-meta.xml
+**/fields/ConnectionSentId.field-meta.xml
+**/fields/CreatedBy.field-meta.xml
+**/fields/CreatedById.field-meta.xml
+**/fields/CreatedDate.field-meta.xml
+**/fields/Id.field-meta.xml
+**/fields/IsDeleted.field-meta.xml
+**/fields/LastActivityDate.field-meta.xml
+**/fields/LastModifiedBy.field-meta.xml
+**/fields/LastModifiedById.field-meta.xml
+**/fields/LastModifiedDate.field-meta.xml
+**/fields/LastReferencedDate.field-meta.xml
+**/fields/LastViewedDate.field-meta.xml
+**/fields/OwnerId.field-meta.xml
+**/fields/SystemModstamp.field-meta.xml
+
+# =============================================================================
+# Problematic metadata for deployments
+# =============================================================================
+
+# AppSwitcher
+**/appMenus/AppSwitcher.appMenu-meta.xml
+
+# DevOps objects (non-deployable standard objects)
+**/objects/DevopsEnvironment/**
+**/objects/DevopsRequestInfo/**
+**/sharingRules/DevopsEnvironment.sharingRules-meta.xml
+**/sharingRules/DevopsRequestInfo.sharingRules-meta.xml
+
+# Standard Salesforce Applications (do not deploy)
+**/applications/standard__*.app-meta.xml
+**/applications/Sales.app-meta.xml
+
+# Historical Trending (often causes errors)
+**/HistoricalTrending/**
+
+# FlowOrchestration (standard objects with problematic sharing model)
+**/objects/FlowOrchestrationLog/**
+**/objects/FlowOrchestrationInstance/**
+**/objects/FlowOrchestrationStageInstance/**
+**/objects/FlowOrchestrationStepInstance/**
+**/objects/FlowOrchestrationWorkItem/**
+**/objects/FlowOrchestrationVersion/**
+**/sharingRules/FlowOrchestration*.sharingRules-meta.xml
+**/layouts/FlowOrchestration*.layout-meta.xml
+
+# Standard QuickActions that cause errors
+**/quickActions/NewCommunityCase.quickAction-meta.xml
+**/quickActions/GuestCommunityCase.quickAction-meta.xml
+
+# Integration (webhooks, sensitive connected apps)
+# **/connectedApps/** (uncomment if sensitive)
+**/authProviders/**
+**/namedCredentials/**
+
+# Communities/Experience Cloud (manage manually)
+**/networkBranding/**
+**/networks/**
+**/siteDotComSites/**
+
+# =============================================================================
+# Environment-specific metadata
+# =============================================================================
+
+# Remote Site Settings (manage per environment)
+# **/remoteSiteSettings/**
+
+# Email Services
+**/emailservices/**
+
+# =============================================================================
+# Cache and temporary files
+# =============================================================================
+**/.sf/**
+**/.sfdx/**
+**/.localdevserver/**
+**/tmp/**
+**/temp/**
+**/*.tmp
+**/*.log
+**/*.cache

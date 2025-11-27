@@ -1,0 +1,153 @@
+name: PR - Validate Changes
+
+on:
+  pull_request:
+    branches:
+      - main
+      - develop
+    paths:
+      - 'force-app/**'
+      - 'manifest/**'
+
+jobs:
+  validate:
+    name: Validate PR
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Salesforce CLI and sfdx-git-delta
+        run: |
+          npm install --global @salesforce/cli
+          echo "y" | sf plugins install sfdx-git-delta
+
+      - name: Display CLI version
+        run: sf version
+
+      - name: Authenticate to validation org
+        env:
+          SFDX_AUTH_URL: ${{ secrets.SFDX_AUTH_URL_UAT }}
+        run: |
+          echo "$SFDX_AUTH_URL" > sfdx-auth-url.txt
+          sf org login sfdx-url --sfdx-url-file sfdx-auth-url.txt --alias validation-org --set-default
+          rm sfdx-auth-url.txt
+          echo "Authenticated to validation org"
+          sf org display --target-org validation-org
+
+      - name: Apply environment-specific forceignore
+        run: |
+          if [ -f ".forceignore.uat" ]; then
+            echo "Using UAT-specific .forceignore configuration"
+            cp .forceignore.uat .forceignore
+          fi
+
+      - name: Generate delta package with sfdx-git-delta
+        id: delta
+        run: |
+          BASE_REF="${{ github.event.pull_request.base.sha }}"
+
+          echo "Generating delta package from $BASE_REF to HEAD"
+
+          mkdir -p delta
+
+          # Generate delta package
+          IGNORE_FILE=".forceignore"
+          if [ -f ".forceignore.uat" ]; then
+            IGNORE_FILE=".forceignore.uat"
+          fi
+
+          sf sgd:source:delta --to HEAD --from $BASE_REF -o delta -d -i $IGNORE_FILE
+
+          # Check if changes exist
+          if [ ! -f "delta/package/package.xml" ] || ! grep -q "<types>" delta/package/package.xml; then
+            echo "No changes to deploy"
+            echo "has_changes=false" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+
+          echo "Delta package generated:"
+          cat delta/package/package.xml
+          echo "has_changes=true" >> $GITHUB_OUTPUT
+
+      - name: Validate deployment
+        if: steps.delta.outputs.has_changes != 'false'
+        run: |
+          if [ -f "delta/package/package.xml" ]; then
+            echo "Validating deployment (no actual deployment)..."
+
+            sf project deploy validate \
+              --manifest delta/package/package.xml \
+              --target-org validation-org \
+              --test-level RunLocalTests \
+              --wait 30 \
+              --verbose \
+              --ignore-warnings
+          else
+            echo "No package.xml to validate"
+          fi
+
+      - name: Comment PR with validation result
+        if: always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const status = '${{ job.status }}';
+            const icon = status === 'success' ? '✅' : '❌';
+            const message = status === 'success'
+              ? 'Validation successful! The deployment was tested on the validation org.'
+              : 'Validation failed. Please fix the errors before merging.';
+
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: `## ${icon} Deployment Validation\n\n${message}\n\n**Org:** Validation (check-only, no actual deployment)\n**Test Level:** RunLocalTests`
+            });
+
+      - name: Cleanup
+        if: always()
+        run: rm -rf delta sfdx-auth-url.txt
+
+  code-quality:
+    name: Code Quality Check
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        run: |
+          npm install --global @salesforce/cli
+          npm install eslint @salesforce/eslint-plugin-lwc @salesforce/eslint-config-lwc --save-dev || true
+
+      - name: Run ESLint on LWC
+        continue-on-error: true
+        run: |
+          if [ -d "force-app/main/default/lwc" ]; then
+            npx eslint force-app/main/default/lwc/**/*.js || echo "ESLint found issues"
+          else
+            echo "No LWC components to lint"
+          fi
+
+      - name: Scan Apex with SF Scanner
+        continue-on-error: true
+        run: |
+          sf plugins install @salesforce/sfdx-scanner
+          sf scanner run --target "force-app/main/default/classes/**/*.cls" --format table || echo "Scanner found issues"

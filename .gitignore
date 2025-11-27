@@ -1,0 +1,39 @@
+# Salesforce
+.sf/
+.sfdx/
+.localdevserver/
+
+# Dependencies
+node_modules/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*.tmp
+*.log
+*.cache
+deploy_tmp/
+validate_tmp/
+package_tmp/
+
+# Backups (keep structure but ignore contents)
+backups/*
+!backups/.gitkeep
+
+# Build
+dist/
+build/
+
+# Environment
+.env
+.env.local
+
+# Archives
+*.tar.gz
+*.zip

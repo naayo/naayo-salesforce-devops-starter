@@ -1,0 +1,251 @@
+name: UAT - Validate & Deploy
+
+on:
+  push:
+    branches:
+      - develop
+    paths:
+      - 'force-app/**'
+      - 'manifest/**'
+  workflow_dispatch:
+    inputs:
+      deployment_type:
+        description: 'Deployment Type'
+        required: true
+        default: 'validate-delta'
+        type: choice
+        options:
+          - validate-delta
+          - validate-full
+          - deploy-full
+          - deploy-delta
+      test_level:
+        description: 'Test Level'
+        required: false
+        default: 'RunLocalTests'
+        type: choice
+        options:
+          - NoTestRun
+          - RunSpecifiedTests
+          - RunLocalTests
+          - RunAllTestsInOrg
+
+jobs:
+  uat-deployment:
+    name: UAT Deployment & Validation
+    runs-on: ubuntu-latest
+    environment:
+      name: UAT
+      url: ${{ steps.deploy-full.outputs.org_url || steps.deploy-delta.outputs.org_url || steps.validate-full.outputs.org_url || steps.validate.outputs.org_url }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          clean: true
+
+      - name: Clean Git cache and reset
+        run: |
+          echo "Cleaning Git cache to ensure fresh state"
+          git reset --hard HEAD
+          git fetch --prune --force --tags origin
+          git pull origin develop --force
+          echo "Git cache cleaned and repository refreshed"
+
+      - name: Install Salesforce CLI and sfdx-git-delta
+        run: |
+          npm install --global @salesforce/cli
+          echo "y" | sf plugins install sfdx-git-delta
+
+      - name: Authenticate to UAT org
+        env:
+          SFDX_AUTH_URL: ${{ secrets.SFDX_AUTH_URL_UAT }}
+        run: |
+          echo "$SFDX_AUTH_URL" > sfdx-auth-url.txt
+          sf org login sfdx-url --sfdx-url-file sfdx-auth-url.txt --alias uat-org --set-default
+          rm sfdx-auth-url.txt
+
+      - name: Apply UAT-specific forceignore
+        run: |
+          if [ -f ".forceignore.uat" ]; then
+            echo "Using UAT-specific .forceignore configuration"
+            cp .forceignore.uat .forceignore
+          fi
+
+      - name: Generate delta package with sfdx-git-delta
+        id: delta
+        if: github.event.inputs.deployment_type != 'deploy-full' && github.event.inputs.deployment_type != 'validate-full' || github.event_name == 'push'
+        run: |
+          echo "Current Git status:"
+          git log --oneline -5
+          echo "Latest commit: $(git rev-parse HEAD)"
+
+          # Determine reference commit
+          if [ "${{ github.event_name }}" = "push" ]; then
+            BASE_REF="${{ github.event.before }}"
+          else
+            # For manual deployments, look for the last UAT deployment tag
+            LAST_TAG=$(git tag -l "uat-deploy-*" --sort=-creatordate | head -n 1)
+            if [ -z "$LAST_TAG" ]; then
+              echo "No previous deployment tag found, using HEAD~1"
+              BASE_REF="HEAD~1"
+            else
+              echo "Found last deployment tag: $LAST_TAG"
+              BASE_REF="$LAST_TAG"
+            fi
+          fi
+
+          echo "Generating delta package from $BASE_REF to HEAD"
+
+          mkdir -p delta
+
+          IGNORE_FILE=".forceignore"
+          if [ -f ".forceignore.uat" ]; then
+            IGNORE_FILE=".forceignore.uat"
+          fi
+
+          sf sgd:source:delta --to HEAD --from $BASE_REF -o delta -d -i $IGNORE_FILE
+
+          # Check if changes exist
+          if [ ! -f "delta/package/package.xml" ] || ! grep -q "<types>" delta/package/package.xml; then
+            echo "No changes to deploy"
+            echo "has_changes=false" >> $GITHUB_OUTPUT
+          else
+            echo "Delta package generated:"
+            cat delta/package/package.xml
+            echo "has_changes=true" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Validate delta deployment (no actual deployment)
+        id: validate
+        if: |
+          steps.delta.outputs.has_changes != 'false' &&
+          (github.event.inputs.deployment_type == 'validate-delta' || github.event_name == 'push')
+        run: |
+          TEST_LEVEL="${{ github.event.inputs.test_level || 'RunLocalTests' }}"
+
+          echo "Validating delta package for UAT with test level: $TEST_LEVEL"
+          echo "This is a validation only - no actual deployment will occur"
+
+          VALIDATE_CMD="sf project deploy validate --manifest delta/package/package.xml --target-org uat-org --wait 30 --verbose --ignore-warnings"
+
+          if [ "$TEST_LEVEL" != "NoTestRun" ]; then
+            VALIDATE_CMD="$VALIDATE_CMD --test-level $TEST_LEVEL"
+          fi
+
+          eval $VALIDATE_CMD
+
+          ORG_URL=$(sf org display --target-org uat-org --json | grep -o '"instanceUrl":"[^"]*"' | cut -d'"' -f4)
+          echo "org_url=$ORG_URL" >> $GITHUB_OUTPUT
+
+      - name: Validate full force-app (no actual deployment)
+        id: validate-full
+        if: github.event.inputs.deployment_type == 'validate-full'
+        run: |
+          TEST_LEVEL="${{ github.event.inputs.test_level || 'RunLocalTests' }}"
+
+          echo "Validating FULL force-app directory with test level: $TEST_LEVEL"
+          echo "This is a validation only - no actual deployment will occur"
+
+          VALIDATE_CMD="sf project deploy validate --source-dir force-app --target-org uat-org --wait 60 --verbose"
+
+          if [ "$TEST_LEVEL" != "NoTestRun" ]; then
+            VALIDATE_CMD="$VALIDATE_CMD --test-level $TEST_LEVEL"
+          fi
+
+          eval $VALIDATE_CMD
+
+          ORG_URL=$(sf org display --target-org uat-org --json | grep -o '"instanceUrl":"[^"]*"' | cut -d'"' -f4)
+          echo "org_url=$ORG_URL" >> $GITHUB_OUTPUT
+
+      - name: Deploy full force-app to UAT
+        id: deploy-full
+        if: github.event.inputs.deployment_type == 'deploy-full'
+        run: |
+          TEST_LEVEL="${{ github.event.inputs.test_level || 'RunLocalTests' }}"
+
+          echo "Deploying FULL force-app directory to UAT with test level: $TEST_LEVEL"
+
+          DEPLOY_CMD="sf project deploy start --source-dir force-app --target-org uat-org --wait 60 --verbose --ignore-conflicts"
+
+          if [ "$TEST_LEVEL" != "NoTestRun" ]; then
+            DEPLOY_CMD="$DEPLOY_CMD --test-level $TEST_LEVEL"
+          fi
+
+          eval $DEPLOY_CMD
+
+          ORG_URL=$(sf org display --target-org uat-org --json | grep -o '"instanceUrl":"[^"]*"' | cut -d'"' -f4)
+          echo "org_url=$ORG_URL" >> $GITHUB_OUTPUT
+
+      - name: Deploy delta to UAT
+        id: deploy-delta
+        if: |
+          steps.delta.outputs.has_changes != 'false' &&
+          github.event.inputs.deployment_type == 'deploy-delta'
+        run: |
+          TEST_LEVEL="${{ github.event.inputs.test_level || 'RunLocalTests' }}"
+
+          echo "Deploying delta package to UAT with test level: $TEST_LEVEL"
+
+          DEPLOY_CMD="sf project deploy start --manifest delta/package/package.xml --target-org uat-org --wait 30 --verbose --ignore-conflicts"
+
+          if [ "$TEST_LEVEL" != "NoTestRun" ]; then
+            DEPLOY_CMD="$DEPLOY_CMD --test-level $TEST_LEVEL"
+          fi
+
+          eval $DEPLOY_CMD
+
+          ORG_URL=$(sf org display --target-org uat-org --json | grep -o '"instanceUrl":"[^"]*"' | cut -d'"' -f4)
+          echo "org_url=$ORG_URL" >> $GITHUB_OUTPUT
+
+      - name: Tag successful deployment
+        if: |
+          success() && (
+            (github.event.inputs.deployment_type == 'deploy-full' && steps.deploy-full.outcome == 'success') ||
+            (github.event.inputs.deployment_type == 'deploy-delta' && steps.deploy-delta.outcome == 'success')
+          )
+        run: |
+          git config user.name "GitHub Actions"
+          git config user.email "actions@github.com"
+
+          DEPLOY_TYPE="${{ github.event.inputs.deployment_type }}"
+          TAG_NAME="uat-${DEPLOY_TYPE}-$(date +%Y%m%d-%H%M%S)"
+          git tag -a "$TAG_NAME" -m "UAT ${DEPLOY_TYPE} on $(date)"
+          git push origin "$TAG_NAME"
+          echo "Created and pushed tag: $TAG_NAME"
+
+      - name: Create summary
+        if: always()
+        run: |
+          DEPLOY_TYPE="${{ github.event.inputs.deployment_type || 'validate-delta' }}"
+
+          if [ "$DEPLOY_TYPE" = "validate-delta" ] || [ "${{ github.event_name }}" = "push" ]; then
+            echo "## UAT Delta Validation Summary" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "**This was a validation only - no actual deployment occurred**" >> $GITHUB_STEP_SUMMARY
+            echo "**Only delta changes were validated**" >> $GITHUB_STEP_SUMMARY
+          elif [ "$DEPLOY_TYPE" = "validate-full" ]; then
+            echo "## UAT Full Validation Summary" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "**This was a validation only - no actual deployment occurred**" >> $GITHUB_STEP_SUMMARY
+            echo "**ALL force-app metadata was validated**" >> $GITHUB_STEP_SUMMARY
+          elif [ "$DEPLOY_TYPE" = "deploy-full" ]; then
+            echo "## UAT Full Deployment Summary" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "**Full force-app directory was deployed**" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "## UAT Delta Deployment Summary" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "**Only delta changes were deployed**" >> $GITHUB_STEP_SUMMARY
+          fi
+
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Status:** ${{ job.status == 'success' && 'Success' || 'Failed' }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Branch:** develop" >> $GITHUB_STEP_SUMMARY
+          echo "**Commit:** ${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Test Level:** ${{ github.event.inputs.test_level || 'RunLocalTests' }}" >> $GITHUB_STEP_SUMMARY
+
+      - name: Cleanup
+        if: always()
+        run: rm -rf delta sfdx-auth-url.txt
